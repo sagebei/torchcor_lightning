@@ -692,7 +692,14 @@ def test_keep_alive_reopens_a_link_that_stopped_answering(remote, monkeypatch):
 
 def test_keep_alive_reports_an_unreachable_machine(server, remote):
     assert remote.run(["echo", "hi"]).ok
-    server.close()  # no SSH server any more: the port refuses
+    # The machine goes out of reach: its link drops and its port refuses. (Closing the
+    # server's socket would not do on Linux, where the thread waiting in accept() keeps
+    # the port listening.)
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    remote.profile.port = probe.getsockname()[1]
+    probe.close()
+    server.drop_connections()
     time.sleep(0.3)
     with pytest.raises(MachineUnreachable, match="refused"):
         remote.keep_alive()
