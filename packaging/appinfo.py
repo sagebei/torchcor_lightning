@@ -39,7 +39,7 @@ SYNOPSIS = "desktop app for TorchCor cardiac simulations"
 #: driver stack, libdrm, libxcb and Wayland, which must match the machine's drivers and
 #: display server. build.py checks the bundle against this list before making the .deb.
 DEB_DEPENDS = ("libdrm2", "libegl1", "libgl1", "libglvnd0", "libglx0", "libwayland-client0",
-               "libwayland-cursor0", "libwayland-egl1", "libxcb1")
+               "libwayland-cursor0", "libwayland-egl1", "libwayland-server0", "libxcb1")
 #: The oldest macOS the bundle may claim; raised automatically to what the bundled
 #: binaries (Qt, numpy, VTK ...) actually require.
 MACOS_MIN_FLOOR = (11, 0)
