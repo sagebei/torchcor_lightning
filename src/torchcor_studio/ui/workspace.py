@@ -52,14 +52,15 @@ class _CloseButton(QToolButton):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("TabClose")
-        self.setFixedSize(18, 18)
-        self.setIconSize(QSize(12, 12))
+        self.setFixedSize(22, 18)  # an 18 px circle and the stylesheet's 4 px margin to its right
+        self.setIconSize(QSize(11, 11))
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # a click closes the tab: nothing to focus
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Close tab  (Ctrl+W)")
         self.tint()
 
     def tint(self) -> None:
-        self.setIcon(icons.icon("x", theme().palette.text2, 12))
+        self.setIcon(icons.icon("x", theme().palette.text2, 11, stroke=2.0))
 
 
 class _TitleEditor(QLineEdit):

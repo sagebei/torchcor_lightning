@@ -45,6 +45,9 @@ APPS_QUERY = "gpu_uuid,pid,used_memory"
 APPS_EVERY_S = 5.0
 #: CUDA readings older than this are dropped (e.g. while nvidia-smi restarts).
 STALE_AFTER_S = 10.0
+#: How long a monitor's first reading waits for nvidia-smi's first lines, so that a page
+#: does not show the CPU alone and then the GPUs a moment later.
+FIRST_GPUS_WAIT_S = 3.0
 MAX_BACKOFF_S = 60.0
 NOT_SUPPORTED_HINT = "TorchCor needs an NVIDIA GPU (CUDA) or the CPU"
 
@@ -622,8 +625,10 @@ class GpuMonitor:
         cpu_local = _LocalCpu() if local else None
         remote = None if local else _RemoteStats(self.machine)
         apple = _AppleGpu() if local and _AppleGpu.available() else None
-        if nvml is None and (not local or shutil.which("nvidia-smi")):
+        streaming = nvml is None and (not local or bool(shutil.which("nvidia-smi")))
+        if streaming:
             self._start_stream(stop)
+        gpus_due = time.monotonic() + FIRST_GPUS_WAIT_S if streaming else 0.0
         apps: dict[str, int] | None = None
         last_apps = 0.0
         remote_retry_at = 0.0
@@ -635,6 +640,11 @@ class GpuMonitor:
                 now = time.monotonic()
                 want_apps = now - last_apps >= APPS_EVERY_S
                 cuda = nvml.sample() if nvml is not None else self._cuda_snapshot()
+                if not cuda and now < gpus_due and not self.nvidia_missing:
+                    stop.wait(0.05)  # nvidia-smi is starting: no reading of the CPU alone yet
+                    next_tick = time.monotonic()
+                    continue
+                gpus_due = 0.0
                 if cpu_local is not None:
                     cpu = cpu_local.sample()
                     if want_apps and nvml is None and cuda:

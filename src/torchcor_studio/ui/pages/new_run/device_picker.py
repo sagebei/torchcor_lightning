@@ -72,6 +72,12 @@ class DevicePicker(QWidget):
         if had:
             self.device_changed.emit()
 
+    def show_history(self, readings: list[list[GPUSample]]) -> None:
+        """A machine's recent readings, oldest first: its cards come back with their charts."""
+        if readings:
+            self.grid.show_history(readings[:-1])
+            self.update_samples(readings[-1])
+
     def update_samples(self, samples: list[GPUSample]) -> None:
         self._samples = samples
         self.grid.update_samples(samples)

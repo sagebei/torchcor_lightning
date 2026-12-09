@@ -36,7 +36,7 @@ from torchcor_studio.core.models import Project, RunRecord, RunState
 from torchcor_studio.core.simulations import specs
 from torchcor_studio.ui import icons, kinds
 from torchcor_studio.ui.format import duration, relative_time
-from torchcor_studio.ui.new_menu import NewMenu, NewMenuButton
+from torchcor_studio.ui.new_menu import NewMenuButton
 from torchcor_studio.ui.theme import theme
 from torchcor_studio.ui.widgets import Button, IconButton, SearchField, label, tone_color
 from torchcor_studio.ui.widgets.titlebar import TitleBarSpace
@@ -97,7 +97,7 @@ class RunListModel(QAbstractListModel):
                     drafts: list[DraftEntry] | tuple = ()) -> None:
         self.beginResetModel()
         self._machines = machines
-        self._rows = _rows(records, query, machines, list(projects), expanded, list(drafts))
+        self._rows = _rows(records, query, list(projects), expanded, list(drafts))
         self.endResetModel()
 
     def machine_name(self, machine_id: str) -> str:
@@ -216,19 +216,20 @@ class RunListModel(QAbstractListModel):
         return any((r.record is not None and r.record.status.state.is_active) or r.running for r in self._rows)
 
 
-def _matches(record: RunRecord, q: str, machines: dict[str, str]) -> bool:
-    return (q in record.name.lower() or q in record.kind.lower() or q in record.variant.lower()
-            or q in machines.get(record.machine_id, "").lower() or q in str(record.status.state))
-
-
-def _rows(records: list[RunRecord], query: str, machines: dict[str, str], projects: list[Project],
+def _rows(records: list[RunRecord], query: str, projects: list[Project],
           expanded: set[str] | frozenset, drafts: list[DraftEntry] | None = None) -> list[_Row]:
     """Projects (folders with their drafts and runs when expanded), then drafts not in a
     project, then the other runs by date.
 
-    A search shows the projects whose name or runs match, opened on the matching runs.
+    A search matches the names shown, ignoring case: a project whose name contains the
+    text is listed with everything in it, any other one opened on just its matching
+    simulations, and the simulations outside projects are kept when their name does.
     """
-    q = query.strip().lower()
+    q = query.strip().casefold()
+
+    def hit(name: str) -> bool:
+        return q in name.casefold()
+
     known = {p.id for p in projects}
     members: dict[str, list[RunRecord]] = {p.id: [] for p in projects}
     loose: list[RunRecord] = []
@@ -237,31 +238,33 @@ def _rows(records: list[RunRecord], query: str, machines: dict[str, str], projec
     filed: dict[str, list[DraftEntry]] = {p.id: [] for p in projects}
     loose_drafts: list[DraftEntry] = []
     for d in drafts or []:
-        if q and q not in d.title.lower():
-            continue
         (filed[d.project_id] if d.project_id in known else loose_drafts).append(d)
     rows: list[_Row] = []
     folders: list[_Row] = []
     for project in projects:
         runs = sorted(members[project.id], key=lambda r: r.created_at or 0.0, reverse=True)
-        shown = runs if not q or q in project.name.lower() else [r for r in runs if _matches(r, q, machines)]
         in_setup = filed[project.id]
-        if q and not shown and not in_setup and q not in project.name.lower():
-            continue
-        is_open = project.id in expanded or bool(q and (shown or in_setup))
+        shown, shown_drafts = runs, in_setup
+        if q and not hit(project.name):
+            shown = [r for r in runs if hit(r.name)]
+            shown_drafts = [d for d in in_setup if hit(d.title)]
+            if not shown and not shown_drafts:
+                continue
+        is_open = project.id in expanded or bool(q and (shown or shown_drafts))
         folders.append(_Row(project=project, count=len(runs) + len(in_setup), expanded=is_open,
                             running=sum(r.status.state.is_active for r in runs)))
         if is_open:
-            folders.extend(_Row(draft=d, depth=1) for d in in_setup)
+            folders.extend(_Row(draft=d, depth=1) for d in shown_drafts)
             folders.extend(_Row(record=r, depth=1) for r in shown)
     if folders:
         rows.append(_Row(header="Projects"))
         rows.extend(folders)
+    if q:
+        loose_drafts = [d for d in loose_drafts if hit(d.title)]
+        loose = [r for r in loose if hit(r.name)]
     if loose_drafts:
         rows.append(_Row(header="Drafts"))
         rows.extend(_Row(draft=d) for d in loose_drafts)
-    if q:
-        loose = [r for r in loose if _matches(r, q, machines)]
     for title, group in _group(loose):
         rows.append(_Row(header=title))
         rows.extend(_Row(record=r) for r in group)
@@ -581,15 +584,17 @@ class Sidebar(QWidget):
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        # the kinds of simulation open beside the sidebar when the pointer rests on New
+        # a click on New drops the kinds of simulation down under it
         self.new_button = Button("New", "plus", "primary")
         self.new_button.setAccessibleName("New simulation")
         self.new_button.setAccessibleDescription("Choose the kind of simulation to set up (Ctrl+N)")
-        self.new_menu = NewMenuButton(self.new_button, self._new_menu_place, hover=True)
+        self.new_button.setToolTip("New simulation  (Ctrl+N)")
+        self.new_menu = NewMenuButton(self.new_button, self._new_menu_place)
         self.new_menu.chosen.connect(self.new_requested.emit)
         actions.addWidget(self.new_button, 1)
         self.project_button = IconButton("folder-plus", "New project: a folder to organise runs in",
-                                         size=34, icon_size=17, on_click=self.new_project_requested.emit)
+                                         size=34, icon_size=17, round=True,
+                                         on_click=self.new_project_requested.emit)
         actions.addWidget(self.project_button)
         lay.addLayout(actions)
 
@@ -825,6 +830,5 @@ class Sidebar(QWidget):
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
     def _new_menu_place(self, _size: QSize) -> QPoint:
-        """The New menu opens beside the sidebar, level with the New button."""
-        x = self.mapToGlobal(QPoint(self.width(), 0)).x() + 6
-        return QPoint(x, self.new_button.mapToGlobal(QPoint(0, 0)).y() - NewMenu.PAD)
+        """The New menu drops down under the New button, their left edges lined up."""
+        return self.new_button.mapToGlobal(QPoint(0, self.new_button.height() + 6))

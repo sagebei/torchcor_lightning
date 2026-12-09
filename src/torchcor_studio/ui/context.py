@@ -1,8 +1,10 @@
 """Application context: the one object every page talks to.
 
 It owns the settings store, the machine sessions (connection, environment, live
-telemetry), the run history and a poller that keeps active runs up to date. All slow
-work runs on the worker pool; results come back as Qt signals on the UI thread.
+telemetry), the run history and a poller that keeps active runs up to date. A connected
+machine stays connected while the app is open: a keeper checks each remote link every
+minute and reopens a dropped one before it is needed. All slow work runs on the worker
+pool; results come back as Qt signals on the UI thread.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -19,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from torchcor_studio.core.data_folders import find_data_folders
-from torchcor_studio.core.machines import Machine, MachineError, create_machine
+from torchcor_studio.core.machines import Machine, MachineError, MachineUnreachable, create_machine
 from torchcor_studio.core.models import (
     EnvironmentReport,
     GPUSample,
@@ -79,13 +82,30 @@ class MachineSession:
     #: The demo data download started from the Compute step, while it runs and after.
     download: DataDownload | None = None
     samples: list[GPUSample] = field(default_factory=list)
+    #: The last minute of readings, oldest first, while the monitor runs (UI thread only).
+    history: deque[list[GPUSample]] = field(default_factory=deque)
     monitor: Any = None
+    #: Stops the monitor a while after the last page stopped watching (a QTimer).
+    linger: Any = None
     watchers: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
     def connected(self) -> bool:
         return self.state == MachineState.CONNECTED and self.machine is not None
+
+
+def _first_reading(machine: Machine) -> list[GPUSample]:
+    """One reading of the machine's devices, taken while connecting, so the first page that
+    shows the machine has its device cards at once: its monitor starts only then. Runs on a
+    worker thread; a failed reading never fails the connection."""
+    from torchcor_studio.core.gpu import sample_once
+
+    try:
+        return sample_once(machine)
+    except Exception as exc:  # noqa: BLE001 - device telemetry is a convenience here
+        log.info("%s: no first device reading: %s", machine.name, exc)
+        return []
 
 
 def _suggest(machine: Machine, env: EnvironmentReport) -> PythonCandidate | None:
@@ -114,6 +134,13 @@ class AppContext(QObject):
     demo_data_changed = Signal(str)  # machine id: a download moved on, or ended
 
     POLL_MS = 2000
+    KEEP_ALIVE_MS = 60_000
+    #: Machines connected at the same time when the app opens: the worker pool has 8
+    #: threads, and the user's own actions need some free meanwhile.
+    CONNECT_AT_ONCE = 3
+    #: How long a machine's devices are still read after the last page stopped showing
+    #: them, so that going back to it finds them live, with their charts.
+    TELEMETRY_LINGER_MS = 5 * 60_000
 
     def __init__(self, store: Store | None = None) -> None:
         super().__init__()
@@ -126,6 +153,14 @@ class AppContext(QObject):
         self._poller.setInterval(self.POLL_MS)
         self._poller.timeout.connect(self._poll_active_runs)
         self._poller.start()
+        self._keeping: set[str] = set()  # machines whose link is being checked
+        self._lost: set[str] = set()  # dropped while open: reconnected when they answer again
+        self._warming: deque[str] = deque()  # machines still to connect as the app opens
+        self._keeper = QTimer(self)
+        self._keeper.setInterval(self.KEEP_ALIVE_MS)
+        self._keeper.timeout.connect(self._keep_alive)
+        self._keeper.start()
+        self.telemetry.connect(self._remember_reading)  # first, so pages find it recorded
 
     @property
     def settings(self):
@@ -186,7 +221,8 @@ class AppContext(QObject):
         if on_ready:
             self._after_connect(machine_id, on_ready)
 
-        def work() -> tuple[Machine, EnvironmentReport, PythonCandidate | None]:
+        def work() -> tuple[Machine, EnvironmentReport, PythonCandidate | None, DataFolders | None,
+                            list[GPUSample]]:
             machine = sess.machine or create_machine(sess.profile)
             machine.connect()
             if reprobe and not sess.profile.python:
@@ -194,12 +230,16 @@ class AppContext(QObject):
             env = machine.probe_environment()
             if env.python:
                 machine.python = env.python
-            return machine, env, _suggest(machine, env), find_data_folders(machine)
+            return machine, env, _suggest(machine, env), find_data_folders(machine), _first_reading(machine)
 
         def done(result) -> None:
-            machine, env, sess.suggestion, sess.data_folders = result
+            machine, env, sess.suggestion, sess.data_folders, reading = result
             sess.machine, sess.env = machine, env
             sess.state = MachineState.CONNECTED
+            self._lost.discard(machine_id)
+            if reading and sess.monitor is None:  # a monitor's own readings are newer
+                sess.samples = reading
+                self.telemetry.emit(machine_id, reading)
             self.machine_state_changed.emit(machine_id)
             self.environment_changed.emit(machine_id)
             if sess.watchers and sess.monitor is None:
@@ -319,12 +359,46 @@ class AppContext(QObject):
         machine, sess.machine = sess.machine, None
         sess.state = MachineState.DISCONNECTED
         sess.env = None
+        self._lost.discard(machine_id)
         if machine is not None:
             run_async(machine.close)
         self.machine_state_changed.emit(machine_id)
 
+    def _keep_alive(self) -> None:
+        """Check the link of every connected remote machine (and retry the ones that dropped
+        out of reach) so that the next page or run finds it connected."""
+        for machine_id, sess in self._sessions.items():
+            kept = sess.state == MachineState.CONNECTED or machine_id in self._lost
+            if kept and sess.machine is not None and not sess.profile.is_local and machine_id not in self._keeping:
+                self._keep(machine_id, sess, sess.machine)
+
+    def _keep(self, machine_id: str, sess: MachineSession, machine: Machine) -> None:
+        self._keeping.add(machine_id)
+
+        def done(_reconnected: bool) -> None:
+            self._keeping.discard(machine_id)
+            if machine_id in self._lost and sess.machine is machine:
+                self._lost.discard(machine_id)
+                sess.state, sess.error = MachineState.CONNECTED, ""
+                self.machine_state_changed.emit(machine_id)
+
+        def failed(exc: BaseException) -> None:
+            self._keeping.discard(machine_id)
+            if sess.machine is not machine:  # disconnected or replaced meanwhile
+                return
+            # out of reach: try again next time; a refused login is not retried (no lockouts)
+            if isinstance(exc, MachineUnreachable):
+                self._lost.add(machine_id)
+            else:
+                self._lost.discard(machine_id)
+            sess.state, sess.error = MachineState.ERROR, str(exc) or type(exc).__name__
+            self.machine_state_changed.emit(machine_id)
+
+        run_async(machine.keep_alive, on_done=done, on_error=failed, owner=self)
+
     def shutdown(self) -> None:
         self._poller.stop()
+        self._keeper.stop()
         for sess in self._sessions.values():
             if sess.download is not None:
                 sess.download.stop.set()  # a download in flight ends with the app
@@ -339,6 +413,8 @@ class AppContext(QObject):
     def watch_telemetry(self, machine_id: str) -> None:
         sess = self.session(machine_id)
         sess.watchers += 1
+        if sess.linger is not None:
+            sess.linger.stop()  # back while it was still being read: it carries on
         if sess.connected and sess.monitor is None:
             self._start_monitor(sess)
         elif not sess.connected and sess.state != MachineState.CONNECTING:
@@ -349,8 +425,24 @@ class AppContext(QObject):
         if sess is None:
             return
         sess.watchers = max(0, sess.watchers - 1)
-        if sess.watchers == 0:
-            self._stop_monitor(sess)
+        if sess.watchers == 0 and sess.monitor is not None:
+            if sess.linger is None:
+                sess.linger = QTimer(self)
+                sess.linger.setSingleShot(True)
+                sess.linger.setInterval(self.TELEMETRY_LINGER_MS)
+                sess.linger.timeout.connect(lambda: sess.watchers == 0 and self._stop_monitor(sess))
+            sess.linger.start()
+
+    def readings(self, machine_id: str) -> list[list[GPUSample]]:
+        """The machine's recent device readings, oldest first: the last minute while it is
+        read, else its latest one. A page coming back to the machine shows them at once."""
+        sess = self.session(machine_id)
+        return list(sess.history) or ([sess.samples] if sess.samples else [])
+
+    def _remember_reading(self, machine_id: str, samples: list[GPUSample]) -> None:
+        sess = self._sessions.get(machine_id)
+        if sess is not None and sess.monitor is not None:
+            sess.history.append(samples)
 
     def _start_monitor(self, sess: MachineSession) -> None:
         from torchcor_studio.core.gpu import GpuMonitor
@@ -369,9 +461,12 @@ class AppContext(QObject):
             except RuntimeError:  # deleted while this reading was taken
                 log.debug("telemetry for %s arrived after shutdown", machine_id)
 
+        from torchcor_studio.ui.widgets.gpu import history_length
+
+        interval = self.settings.telemetry_interval_s
+        sess.history = deque(maxlen=history_length(interval))  # as long as a device chart
         try:
-            monitor = GpuMonitor(sess.machine, interval=self.settings.telemetry_interval_s,
-                                 callback=on_samples)
+            monitor = GpuMonitor(sess.machine, interval=interval, callback=on_samples)
             sess.monitor = monitor
             monitor.start()
         except Exception as exc:  # noqa: BLE001
@@ -380,6 +475,9 @@ class AppContext(QObject):
 
     @staticmethod
     def _stop_monitor(sess: MachineSession) -> None:
+        if sess.linger is not None:
+            sess.linger.stop()
+        sess.history.clear()  # a chart resumed later would join readings minutes apart
         monitor, sess.monitor = sess.monitor, None
         if monitor is not None:
             threading.Thread(target=monitor.stop, daemon=True).start()
@@ -624,12 +722,23 @@ class AppContext(QObject):
 
     # ------------------------------------------------------------------ helpers
     def reattach(self) -> None:
-        """Connect to every machine that still has active runs, so they resume updating."""
-        machine_ids = {r.machine_id for r in self.history.all() if r.status.state.is_active}
-        machine_ids.add(LOCAL_MACHINE_ID)
-        for machine_id in machine_ids:
-            if self.store.machine(machine_id) is not None:
-                self.connect_machine(machine_id)
+        """Connect every saved machine in the background as the app opens, so that choosing
+        one later finds it connected and checked: this computer and the machines with active
+        runs first (they resume updating), then the one last used for a new run, then the
+        others. A few at a time (connecting is mostly waiting on the network), so that one
+        out of reach never holds up the worker threads the user's own actions need."""
+        active = sorted({r.machine_id for r in self.history.all() if r.status.state.is_active})
+        order = [LOCAL_MACHINE_ID, *active, self.settings.last_machine_id, *(p.id for p in self.store.machines)]
+        self._warming = deque(dict.fromkeys(order))
+        for _ in range(self.CONNECT_AT_ONCE):
+            self._connect_next()
+
+    def _connect_next(self) -> None:
+        while self._warming:
+            machine_id = self._warming.popleft()
+            if self.store.machine(machine_id) is not None:  # not removed meanwhile
+                self.connect_machine(machine_id, on_ready=lambda _sess: self._connect_next())
+                return
 
     @staticmethod
     def default_machine_id() -> str:

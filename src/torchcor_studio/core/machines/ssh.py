@@ -43,7 +43,7 @@ from paramiko.ssh_exception import NoValidConnectionsError
 
 from torchcor_studio.core import secrets
 from torchcor_studio.core.machines import sshconfig
-from torchcor_studio.core.machines.base import Machine, MachineError
+from torchcor_studio.core.machines.base import Machine, MachineError, MachineUnreachable
 from torchcor_studio.core.machines.deploy import REMOTE_RUNTIME_BASE, deploy_remote
 from torchcor_studio.core.machines.local import machine_os_error
 from torchcor_studio.core.models import AuthMethod, CommandResult, FileEntry, MachineProfile
@@ -54,6 +54,9 @@ T = TypeVar("T")
 
 CONNECT_TIMEOUT = 10.0
 KEEPALIVE_S = 30
+#: How long :meth:`SSHMachine.keep_alive` waits for the server to answer before it
+#: takes the link for dead and reopens it.
+PING_TIMEOUT_S = 10.0
 #: Concurrent short commands / bulk transfers per connection (sshd's MaxSessions is 10).
 EXEC_SLOTS = 4
 TRANSFER_SLOTS = 2
@@ -313,6 +316,21 @@ class SSHMachine(Machine):
         with self._lock:
             self._drop()
 
+    def keep_alive(self, timeout: float = PING_TIMEOUT_S) -> bool:
+        # A link can die without a word (sleep, a new network, a firewall): only a request
+        # the server must answer tells. Commands keep running meanwhile: no lock while asking.
+        client = self._client
+        transport = client.get_transport() if client is not None else None
+        if transport is not None and transport.is_active() and _answers(transport, timeout):
+            return False
+        log.info("the link to %s stopped answering; reconnecting", self.profile.address)
+        with self._lock:
+            if self._client is client:  # nobody reconnected meanwhile
+                self._drop()
+            if not self.is_connected:
+                self._open()
+        return True
+
     def _drop(self) -> None:
         # No _sftp_lock here: _sftp_op holds it while (re)connecting under self._lock,
         # so taking it in the other order could deadlock. Swapping the reference is atomic.
@@ -402,7 +420,7 @@ class SSHMachine(Machine):
                             "direct-tcpip", (nxt.host, nxt.port), ("127.0.0.1", 0),
                             timeout=CONNECT_TIMEOUT)
                     except (paramiko.SSHException, OSError) as exc:
-                        raise MachineError(f"{ep.label} could not reach {nxt.label}: {exc}") from exc
+                        raise MachineUnreachable(f"{ep.label} could not reach {nxt.label}: {exc}") from exc
         except BaseException:
             for client in reversed(clients):
                 client.close()
@@ -431,15 +449,15 @@ class SSHMachine(Machine):
                 self.profile.auth, "ssh-agent and your default keys")
             raise MachineError(f"Authentication failed for {ep.label} using {how}: {exc}") from exc
         except TimeoutError as exc:
-            raise MachineError(f"Timed out connecting to {ep.label}.") from exc
+            raise MachineUnreachable(f"Timed out connecting to {ep.label}.") from exc
         except socket.gaierror as exc:
-            raise MachineError(f"Unknown host {ep.host!r}: {exc.strerror or exc}") from exc
+            raise MachineUnreachable(f"Unknown host {ep.host!r}: {exc.strerror or exc}") from exc
         except NoValidConnectionsError as exc:
-            raise MachineError(
+            raise MachineUnreachable(
                 f"Could not connect to {ep.label}: the connection was refused. "
                 "Check the host name and port, and that the SSH server is running.") from exc
         except (paramiko.SSHException, OSError, EOFError) as exc:
-            raise MachineError(f"Could not connect to {ep.label}: {exc or type(exc).__name__}") from exc
+            raise MachineUnreachable(f"Could not connect to {ep.label}: {exc or type(exc).__name__}") from exc
 
     @staticmethod
     def _known_hosts_holding(ep: _Endpoint) -> str:
@@ -840,6 +858,23 @@ def _rename_over(sftp: paramiko.SFTPClient, src: str, dst: str) -> None:
 def _remove_quietly(sftp: paramiko.SFTPClient, path: str) -> None:
     with contextlib.suppress(OSError, paramiko.SSHException, EOFError):
         sftp.remove(path)
+
+
+def _answers(transport: paramiko.Transport, timeout: float) -> bool:
+    """Whether the server answers an OpenSSH keepalive request within ``timeout`` seconds
+    (any answer will do: servers refuse it, as OpenSSH's ServerAliveInterval expects).
+    paramiko waits for the answer without a time limit, so it waits on a helper thread,
+    which ends once the answer comes or the transport closes."""
+    answered = threading.Event()
+
+    def ask() -> None:
+        with contextlib.suppress(Exception):
+            transport.global_request("keepalive@openssh.com", wait=True)
+        if transport.is_active():
+            answered.set()
+
+    threading.Thread(target=ask, name="ssh-keepalive", daemon=True).start()
+    return answered.wait(timeout)
 
 
 def _collect(channel: paramiko.Channel, timeout: float | None) -> tuple[bytes, bytes, int]:

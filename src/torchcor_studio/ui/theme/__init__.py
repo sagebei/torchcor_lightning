@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPalette
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QProxyStyle, QWidget
 
 from torchcor_studio.core.paths import cache_dir
 from torchcor_studio.ui import icons
@@ -22,6 +22,25 @@ from torchcor_studio.ui.theme import qss
 from torchcor_studio.ui.theme.palette import DARK, LIGHT, METRICS, MONO_FAMILIES, Metrics, Palette
 
 __all__ = ["DARK", "LIGHT", "METRICS", "Metrics", "Palette", "ThemeManager", "mono_font", "repolish", "theme"]
+
+
+class _AppStyle(QProxyStyle):
+    """Fusion, with see-through windows for tooltips, menus and drop-down lists.
+
+    The stylesheet rounds their corners, but each is a window of its own, square and
+    opaque, whose corners would show around the rounded panel as a dark box. Qt polishes a
+    widget once, before its window exists: the moment to make that window transparent.
+    """
+
+    POPUPS = ("QMenu", "QTipLabel", "QComboBoxPrivateContainer")
+
+    def __init__(self) -> None:
+        super().__init__("Fusion")
+
+    def polish(self, target):  # noqa: ANN001, ANN201 - overloaded: QWidget, QPalette or QApplication
+        if isinstance(target, QWidget) and any(target.inherits(name) for name in self.POPUPS):
+            target.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        return super().polish(target)
 
 
 class ThemeManager(QObject):
@@ -32,6 +51,7 @@ class ThemeManager(QObject):
         self.mode = "system"
         self.palette: Palette = DARK
         self.metrics: Metrics = METRICS
+        self._style: _AppStyle | None = None
         hints = QGuiApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
             hints.colorSchemeChanged.connect(lambda *_: self._follow_system())
@@ -46,7 +66,9 @@ class ThemeManager(QObject):
         if app is None:
             return
         self.palette = palette
-        app.setStyle("Fusion")
+        if self._style is None:  # once (the stylesheet then wraps it)
+            self._style = _AppStyle()
+            app.setStyle(self._style)
         app.setPalette(self._qpalette(palette))
         tint_dir = cache_dir() / "theme"
         files = icons.write_svg_files(tint_dir, palette.text2, ("chevron-down", "chevron-up"))

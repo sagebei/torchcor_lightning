@@ -49,6 +49,11 @@ class MachineError(RuntimeError):
     """A machine operation failed (connection lost, command failed, file missing, ...)."""
 
 
+class MachineUnreachable(MachineError):
+    """The machine could not be reached (no network, timeout, refused port, broken link),
+    as opposed to a refused login or a changed host key: worth trying again later."""
+
+
 class Machine(ABC):
     """A compute machine the studio can run simulations on."""
 
@@ -83,6 +88,12 @@ class Machine(ABC):
     @property
     @abstractmethod
     def is_connected(self) -> bool: ...
+
+    def keep_alive(self) -> bool:
+        """Check that the connection still answers and reopen it if it does not, so the next
+        command does not wait for a reconnection. Returns whether it reconnected. Blocking:
+        call it from a worker thread. Nothing to do locally."""
+        return False
 
     # ------------------------------------------------------------------ commands
     @abstractmethod

@@ -176,6 +176,7 @@ QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {{ image: none; width: 
 QComboBox {{ padding-right: 28px; combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: url("{icons.get("chevron-down", "")}"); width: 14px; height: 14px; }}
+QComboBoxPrivateContainer {{ background: transparent; border: none; }}  /* the list's window: see-through */
 QComboBox QAbstractItemView {{
     background: {p.bg2}; border: 1px solid {p.line2}; border-radius: {m.r_md}px;
     padding: 4px; outline: none; selection-background-color: {sel};
@@ -238,8 +239,14 @@ QLineEdit#TabTitleEdit, QLineEdit#RowTitleEdit {{
     font-weight: 500;
 }}
 QLineEdit#RowTitleEdit {{ font-size: 13px; }}
-QToolButton#TabClose {{ padding: 0; margin: 0 0 0 4px; border: none; border-radius: 4px; background: transparent; }}
-QToolButton#TabClose:hover {{ background: {p.bg3}; }}
+/* the tab's ×: an 18 px circle a little in from the tab's edge (none of the buttons'
+   sizing, which would stretch it past the tab) */
+QToolButton#TabClose {{
+    min-height: 0; min-width: 0; padding: 0; margin: 0 4px 0 0; border: none; border-radius: 9px;
+    background: transparent;
+}}
+QToolButton#TabClose:hover {{ background: {p.soft("text", 0.10 if p.dark else 0.08)}; }}
+QToolButton#TabClose:pressed {{ background: {p.soft("text", 0.18 if p.dark else 0.14)}; }}
 
 /* ------------------------------------------------------------------ scrollbars */
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

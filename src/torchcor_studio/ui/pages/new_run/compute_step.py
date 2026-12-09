@@ -449,14 +449,13 @@ class ComputeStep(QWidget):
     def set_machine(self, machine_id: str) -> None:
         if self.ctx.profile(machine_id) is None:
             machine_id = self.ctx.default_machine_id()
-        if machine_id != self.machine_id:
-            self.devices.clear()
         switched = machine_id != self.machine_id
+        if switched:
+            self.devices.clear()
+            self.devices.show_history(self.ctx.readings(machine_id))
         self.machine_id = machine_id
         self.picker.select(machine_id, emit=False)
         self.ctx.settings.last_machine_id = machine_id
-        if samples := self.ctx.session(machine_id).samples:
-            self.devices.update_samples(samples)
         self._watch(machine_id)
         if switched:
             self.data.set_folder(self._data_parent(machine_id))

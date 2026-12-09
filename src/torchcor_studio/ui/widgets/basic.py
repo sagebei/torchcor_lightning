@@ -208,14 +208,21 @@ class Button(QPushButton):
 
 
 class IconButton(QToolButton):
-    """Square, icon-only ghost button with a tooltip."""
+    """Square, icon-only ghost button with a tooltip.
+
+    ``round``: the pointer resting on it shades a circle around the icon, a soft tint of the
+    text colour that shows on any background (the ghost hover fill is all but the sidebar's
+    own colour in the light theme).
+    """
 
     def __init__(self, icon: str, tooltip: str = "", size: int = 30, icon_size: int = 16,
                  checkable: bool = False, parent: QWidget | None = None,
-                 on_click: Callable[[], None] | None = None, tone: str | None = None):
+                 on_click: Callable[[], None] | None = None, tone: str | None = None,
+                 round: bool = False):  # noqa: A002 - the natural name for the shape
         super().__init__(parent)
         self._icon_name = icon
         self._tone = tone
+        self._round = round
         self.setProperty("variant", "ghost")
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip or icon)
@@ -236,6 +243,13 @@ class IconButton(QToolButton):
         base = tone_color(p, self._tone) if self._tone else p.text2
         self.setIcon(icons.icon(self._icon_name, base, self.iconSize().width(), disabled=p.text3,
                                 active=p.accent_text if self.isCheckable() else p.text))
+        if self._round:
+            r = min(self.width(), self.height()) // 2
+            self.setStyleSheet(
+                f"QToolButton {{ border-radius: {r}px; }}"
+                f"QToolButton:hover {{ background: {p.soft('text', 0.09 if p.dark else 0.07)}; }}"
+                f"QToolButton:pressed {{ background: {p.soft('text', 0.16 if p.dark else 0.13)}; }}"
+            )
 
 
 # ------------------------------------------------------------------------- containers

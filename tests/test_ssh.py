@@ -23,7 +23,7 @@ from tests.fixtures.host import TORCHCOR_READY
 
 from torchcor_studio.core import environment, secrets
 from torchcor_studio.core.machines import create_machine, sshconfig
-from torchcor_studio.core.machines.base import MachineError
+from torchcor_studio.core.machines.base import MachineError, MachineUnreachable
 from torchcor_studio.core.machines.deploy import runtime_digest
 from torchcor_studio.core.machines.ssh import (
     PID_MARKER,
@@ -664,6 +664,38 @@ def test_reconnects_once_after_the_link_drops(server, remote):
     assert not remote.is_connected
     assert remote.run(["echo", "second"]).stdout.strip() == "second"
     assert [e.name for e in remote.listdir("~")] == []
+
+
+def test_keep_alive_leaves_a_live_link_alone(remote):
+    assert remote.run(["echo", "hi"]).ok
+    transport = remote._client.get_transport()
+    assert remote.keep_alive() is False
+    assert remote._client.get_transport() is transport
+
+
+def test_keep_alive_reopens_a_dropped_link(server, remote):
+    assert remote.run(["echo", "hi"]).ok
+    server.drop_connections()
+    time.sleep(0.3)
+    assert remote.keep_alive() is True and remote.is_connected
+    assert remote.run(["echo", "again"]).stdout.strip() == "again"
+
+
+def test_keep_alive_reopens_a_link_that_stopped_answering(remote, monkeypatch):
+    """A link can die without a word (sleep, a new network): no answer counts as dead."""
+    assert remote.run(["echo", "hi"]).ok
+    silent = remote._client.get_transport()
+    monkeypatch.setattr(silent, "global_request", lambda *a, **k: time.sleep(2))
+    assert remote.keep_alive(timeout=0.3) is True
+    assert remote._client.get_transport() is not silent and remote.is_connected
+
+
+def test_keep_alive_reports_an_unreachable_machine(server, remote):
+    assert remote.run(["echo", "hi"]).ok
+    server.close()  # no SSH server any more: the port refuses
+    time.sleep(0.3)
+    with pytest.raises(MachineUnreachable, match="refused"):
+        remote.keep_alive()
 
 
 def test_jump_host_tunnel(server):

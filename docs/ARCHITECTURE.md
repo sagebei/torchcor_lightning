@@ -33,7 +33,13 @@ logs and a compact visualisation bundle.
 
 * **`Machine`** (`core/machines/base.py`) — one interface for `LocalMachine` and
   `SSHMachine`: `run`, `stream`, file access, `runtime(command, …)`. Paths are strings in the
-  target machine's convention; use `machine.join()`.
+  target machine's convention; use `machine.join()`. A connected machine stays connected
+  while the app is open: `AppContext` calls `keep_alive()` on each remote one every minute,
+  which reopens a link that stopped answering, and retries one that went out of reach
+  (`MachineUnreachable`) but not a refused login. As the app opens, `reattach()` connects
+  every saved machine in the background, three at a time on the worker threads (connecting
+  is waiting on the network: threads, not processes, and a link belongs to the process
+  that opened it).
 * **`SimulationSpec`** (`core/simulations/base.py`) — a pydantic parameter model whose
   defaults are a complete configuration, a `build_script(params, ctx) -> str`, demos
   (`Demo`: ready-to-run set-ups, each naming the data case it reads, such as

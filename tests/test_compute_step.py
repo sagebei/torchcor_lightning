@@ -243,3 +243,19 @@ def test_demo_data_downloads_into_the_folder_chosen(themed, qtbot, tmp_path, mon
     assert "the repository must be public" in card.message.text() and card.download_btn.isEnabled()
     assert sess.data_folders.root == str(data)  # the data already there is still used
     ctx.shutdown()
+
+
+def test_a_machine_shown_again_gets_its_own_cards_and_charts_back(themed, qtbot) -> None:
+    """``cuda:0`` names a GPU on every machine: switching machines must not hand one
+    machine's chart to the other's card, and coming back restores the first one's."""
+    from torchcor_studio.ui.widgets.gpu import GpuGrid
+
+    grid = GpuGrid()
+    qtbot.addWidget(grid)
+    first = [[_gpu(0, load)] for load in (10, 20, 30)]
+    grid.show_history(first)
+    assert list(grid.cards()[0].history.load) == [10, 20, 30]
+    grid.show_history([[_gpu(0, 90)]])  # another machine's GPU 0
+    assert list(grid.cards()[0].history.load) == [90]
+    grid.show_history(first)
+    assert list(grid.cards()[0].history.load) == [10, 20, 30]

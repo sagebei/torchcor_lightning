@@ -271,3 +271,16 @@ def test_monitor_can_restart_while_the_previous_run_winds_down():
     assert monitor.running and len(got) > count
     monitor.stop()
     assert not monitor.running
+
+
+def test_the_first_reading_waits_for_the_gpus():
+    """nvidia-smi takes a moment to start: the first reading still lists the GPUs, rather
+    than the CPU alone with the GPUs a moment later."""
+
+    class SlowStart(FakeRemote):
+        def stream(self, argv, on_line, stop, *, env=None):
+            stop.wait(0.4)
+            return super().stream(argv, on_line, stop, env=env)
+
+    first = _collect(gpu.GpuMonitor(SlowStart(), interval=0.1), 1)[0]
+    assert [s.kind for s in first] == [DeviceKind.CUDA] * 3 + [DeviceKind.CPU]

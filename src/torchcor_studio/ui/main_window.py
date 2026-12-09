@@ -336,11 +336,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ projects
     def _ask_project_name(self, title: str, text: str = "") -> str | None:
-        name, ok = QInputDialog.getText(self, title, "Project name", text=text)
-        return name.strip() if ok and name.strip() else None
+        from torchcor_studio.ui.dialogs.project_dialog import CREATE_TIP, ProjectDialog
+
+        creating = not text
+        return ProjectDialog.ask(self, title=title, action="Create project" if creating else "Rename",
+                                 text=text, tip=CREATE_TIP if creating else None)
 
     def _new_project(self, records: list[RunRecord] | None = None) -> Project | None:
-        name = self._ask_project_name("New project")
+        name = self._ask_project_name("Create project")
         if name is None:
             return None
         project = self.ctx.create_project(name)

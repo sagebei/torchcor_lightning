@@ -148,7 +148,7 @@ class MachinesPage(QWidget):
         self.selected = machine_id
         for mid, card in self._cards.items():
             card.set_checked(mid == machine_id)
-        self.devices.update_samples(self.ctx.session(machine_id).samples)
+        self.devices.show_history(self.ctx.readings(machine_id))
         self._watch(machine_id if self.isVisible() else None)
         self._render()
 

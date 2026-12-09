@@ -100,7 +100,8 @@ class _History:
         self.memory.append(sample.memory_fraction * 100.0)
 
 
-def _capacity(interval: float) -> int:
+def history_length(interval: float) -> int:
+    """Readings a device chart holds: :data:`HISTORY_S` seconds of them."""
     return max(10, round(HISTORY_S / max(0.1, interval)))
 
 
@@ -278,7 +279,7 @@ class GpuCard(QFrame):
         self._compact = compact
         self._selected = False
         self._hover = False
-        self.history = _History(_capacity(interval))
+        self.history = _History(history_length(interval))
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(self.COMPACT_MIN_WIDTH if compact else self.MIN_WIDTH)
@@ -575,6 +576,13 @@ class GpuGrid(QWidget):
             self._empty.message.setText("No NVIDIA GPU or CPU telemetry is available for this machine.")
             self._stack.setCurrentWidget(self._empty)
 
+    def show_history(self, readings: list[list[GPUSample]]) -> None:
+        """Another machine: drop the cards shown (``cuda:0`` names a GPU on every machine)
+        and build its own from its recent readings, oldest first, charts included."""
+        self.update_samples([])
+        for samples in readings:
+            self.update_samples(samples)
+
     def cards(self) -> list[GpuCard]:
         return [self._cards[k] for k in self._order if k in self._cards]
 
@@ -639,7 +647,7 @@ class _DeviceRow(QFrame):
         self._selectable = selectable
         self._selected = False
         self._hover = False
-        self.history = _History(_capacity(interval))
+        self.history = _History(history_length(interval))
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)

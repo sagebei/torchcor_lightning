@@ -169,3 +169,25 @@ def test_a_new_simulation_starts_in_the_chosen_project(themed, qtbot) -> None:
     page.start_fresh()
     assert page.project_id() is None
     ctx.shutdown()
+
+
+def test_search_matches_the_names_shown_only() -> None:
+    """Typing in Search runs keeps the simulations and project folders whose name contains
+    the text (any case): not runs that merely share a kind, a machine or a status word."""
+    from torchcor_studio.ui.sidebar import DraftEntry, _rows
+
+    atria, bench = Project(id="p1", name="Atrial study"), Project(id="p2", name="Benchmarks")
+    runs = [_record("LA pacing", atria, age_h=1), _record("Slab", bench, age_h=2),
+            _record("Ventricle beat", age_h=3), _record("RV pacing", age_h=4)]
+    drafts = [DraftEntry(id="d1", name="Atrial fibrosis"), DraftEntry(id="d2", name="Torso", project_id=bench.id)]
+
+    def shown(query: str) -> list[str]:
+        rows = _rows(runs, query, [atria, bench], frozenset(), drafts)
+        return [f"#{r.header}" if r.header else r.project.name if r.project else
+                r.draft.title if r.draft else r.record.name for r in rows]
+
+    assert shown("pacing") == ["#Projects", "Atrial study", "LA pacing", "#Today", "RV pacing"]
+    assert shown("BENCH") == ["#Projects", "Benchmarks", "Torso", "Slab"]  # the folder, all of it
+    assert shown("atrial") == ["#Projects", "Atrial study", "LA pacing", "#Drafts", "Atrial fibrosis"]
+    assert shown("completed") == [] and shown("ep") == []  # a status word, a kind
+    assert len(shown("")) == len(_rows(runs, "  ", [atria, bench], frozenset(), drafts))

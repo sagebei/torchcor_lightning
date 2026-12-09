@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QLabel
-from tests.fixtures.host import intel_mac_hover
 
 pytestmark = pytest.mark.gui
 
@@ -97,9 +96,9 @@ def test_new_simulations_are_named_after_their_kind() -> None:
 
 
 def test_the_new_menu_starts_a_simulation_of_the_kind_chosen(window, qtbot) -> None:
-    """New lists the five kinds beside the sidebar (on a click or from Ctrl+N); choosing one
-    opens a simulation of that kind, named after it."""
-    from PySide6.QtCore import QPoint, Qt
+    """A click on New drops the five kinds down under it (Ctrl+N too); choosing one opens a
+    simulation of that kind, named after it."""
+    from PySide6.QtCore import Qt
 
     from torchcor_studio.core.simulations import get_spec
 
@@ -108,7 +107,8 @@ def test_the_new_menu_starts_a_simulation_of_the_kind_chosen(window, qtbot) -> N
     assert button.text() == "New" and [k for k, *_ in menu.kinds] == ["ep", "ecg", "mechanics", "em", "script"]
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(menu.isVisible, timeout=3000)
-    assert menu.geometry().left() >= win.sidebar.mapToGlobal(QPoint(win.sidebar.width(), 0)).x()  # on its right
+    under = button.mapToGlobal(button.rect().bottomLeft())
+    assert menu.geometry().left() == under.x() and 0 < menu.geometry().top() - under.y() <= 8  # just under New
     for _ in range(2):
         qtbot.keyClick(menu, Qt.Key.Key_Down)
     assert menu.current() == "ecg"
@@ -131,32 +131,26 @@ def test_the_new_menu_starts_a_simulation_of_the_kind_chosen(window, qtbot) -> N
     assert mech.setup.kind == "mechanics" and mech.name() == "MECH" and mech.project_id() == project.id
 
 
-@intel_mac_hover
-def test_the_new_menu_opens_while_the_pointer_rests_on_new(window, qtbot, monkeypatch) -> None:
-    """Resting the pointer on New opens its menu, which closes once the pointer has gone."""
-    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+def test_new_opens_its_menu_on_a_click_only_and_a_second_click_closes_it(window, qtbot) -> None:
+    """Passing over New opens nothing; a click opens the menu, and a click on New again
+    closes it there (the press is not replayed onto New, which would open it again)."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QEnterEvent, QMouseEvent
     from PySide6.QtWidgets import QApplication
 
-    from torchcor_studio.ui import new_menu
-
     button, menu = window.sidebar.new_button, window.sidebar.new_menu.menu
-
-    def on_new() -> QPoint:  # New's centre now
-        return button.mapToGlobal(button.rect().center())
-
-    # Where New sees the pointer: not every CI machine lets a test move the real one.
-    pointer = [on_new]
-    monkeypatch.setattr(new_menu, "QCursor", type("Pointer", (), {"pos": staticmethod(lambda: pointer[0]())}))
-    centre = QPointF(on_new())
+    centre = QPointF(button.mapToGlobal(button.rect().center()))
     QApplication.sendEvent(button, QEnterEvent(QPointF(button.rect().center()), centre, centre))
-    qtbot.waitUntil(menu.isVisible, timeout=3000)  # the pointer rests on New: the menu opens...
-    away = on_new() + QPoint(900, 600)
-    pointer[0] = lambda: away  # ...and closes once the pointer has gone elsewhere
-    QApplication.sendEvent(menu, QMouseEvent(QEvent.Type.MouseMove, QPointF(menu.mapFromGlobal(away)),
-                                             QPointF(away), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+    qtbot.wait(300)
+    assert not menu.isVisible()  # the pointer resting on New opens nothing
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(menu.isVisible, timeout=3000)
+    QApplication.sendEvent(menu, QMouseEvent(QEvent.Type.MouseButtonPress, menu.mapFromGlobal(centre), centre,
+                                             Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
                                              Qt.KeyboardModifier.NoModifier))
     qtbot.waitUntil(lambda: not menu.isVisible(), timeout=3000)
+    assert menu.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
 
 
 def test_closing_tabs(window, qtbot, monkeypatch) -> None:

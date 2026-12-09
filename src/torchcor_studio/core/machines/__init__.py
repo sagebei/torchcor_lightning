@@ -1,8 +1,8 @@
 """Compute machines: this computer and SSH hosts behind one interface."""
 
-from torchcor_studio.core.machines.base import Machine, MachineError
+from torchcor_studio.core.machines.base import Machine, MachineError, MachineUnreachable
 
-__all__ = ["Machine", "MachineError", "create_machine"]
+__all__ = ["Machine", "MachineError", "MachineUnreachable", "create_machine"]
 
 
 def create_machine(profile):  # noqa: ANN001, ANN201 - thin factory
