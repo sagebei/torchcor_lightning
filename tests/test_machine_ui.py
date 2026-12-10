@@ -469,19 +469,19 @@ class FakeInstaller(LocalMachine):
 
     def probe_environment(self, python=None):
         return EnvironmentReport(python=python or "", python_version="3.11.9", torch_version="2.5.1",
-                                 cuda_available=True, cuda_version="12.4", torchcor_version="1.9.0")
+                                 cuda_available=True, cuda_version="12.4", torchcor_version="2.0.0")
 
 
 def test_install_dialog_success(qtbot, themed, shots):
-    machine = FakeInstaller(["Collecting torchcor", "Successfully installed torchcor-1.9.0"])
+    machine = FakeInstaller(["Collecting torchcor", "Successfully installed torchcor-2.0.0"])
     dialog = InstallDialog(machine, "/env/bin/python", "torchcor @ git+https://github.com/sagebei/torchcor.git")
     qtbot.addWidget(dialog)
     with qtbot.waitSignal(dialog.install_finished, timeout=5000) as signal:
         dialog.show()
     assert signal.args == [0]
     qtbot.waitUntil(lambda: dialog.report is not None, timeout=5000)
-    assert dialog.succeeded and dialog._status.text() == "TorchCor 1.9.0 is ready"
-    assert "Successfully installed torchcor-1.9.0" in dialog._console.toPlainText()
+    assert dialog.succeeded and dialog._status.text() == "TorchCor 2.0.0 is ready"
+    assert "Successfully installed torchcor-2.0.0" in dialog._console.toPlainText()
     assert dialog._console.toPlainText().startswith("$ /env/bin/python -m pip install --upgrade")
     assert dialog.grab().save(str(shots / "install_dialog.png"))
 

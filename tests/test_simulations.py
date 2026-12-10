@@ -7,7 +7,6 @@ supervisor (``tcs_runtime.py launch``), exactly as the app does on a compute mac
 from __future__ import annotations
 
 import ast
-import importlib.metadata
 import json
 import re
 import shutil
@@ -19,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from pydantic import BaseModel
+from tests.fixtures.host import HAS_TORCHCOR, NO_TORCHCOR
 
 from torchcor_studio.core.models import InputInfo, VtxInfo
 from torchcor_studio.core.simulations import ecg, em, ep, mechanics
@@ -34,16 +34,6 @@ from torchcor_studio.core.simulations.panels import INPUT
 from torchcor_studio.runtime import runtime_path
 
 OURS = (SimulationKind.EP, SimulationKind.ECG, SimulationKind.MECHANICS, SimulationKind.EM)
-def _installed(name: str) -> bool:
-    try:
-        importlib.metadata.distribution(name)
-    except importlib.metadata.PackageNotFoundError:
-        return False
-    return True
-
-
-#: The generated scripts and the slow runs execute in their own interpreter.
-HAS_TORCHCOR = _installed("torchcor")
 ICONS = {"zap", "ecg", "box", "heart-pulse"}
 
 
@@ -151,7 +141,7 @@ def test_scripts_follow_the_studio_conventions(spec, name, factory):
         s.id for s in spec.stages if s.id in stage_ids and s.id != "done"], "stages out of order"
 
 
-@pytest.mark.skipif(not HAS_TORCHCOR, reason="TorchCor is not installed")
+@pytest.mark.skipif(not HAS_TORCHCOR, reason=NO_TORCHCOR)
 def test_script_imports_resolve_against_torchcor(tmp_path):
     """Every name the generated scripts import exists in the installed TorchCor.
 
@@ -502,6 +492,9 @@ def test_em_script_is_a_parameterised_port_of_the_demo():
                     'NAME = sorted(p.stem for p in MESH.glob("*.pts"))[0]'):  # the folder's mesh
         assert snippet in source, snippet
     assert "argparse" not in source
+    # TorchCor 2.0 renamed torchcor.circulation
+    assert "from torchcor.hemodynamics import CircAdapt, CircAdaptParameters" in source
+    assert "torchcor.circulation" not in source
 
 
 # =============================================================================== slow runs
@@ -565,7 +558,7 @@ def _check_surface(run: Path) -> dict:
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not HAS_TORCHCOR, reason="TorchCor is not installed")
+@pytest.mark.skipif(not HAS_TORCHCOR, reason=NO_TORCHCOR)
 def test_ep_runs_end_to_end_on_a_mesh_folder(tmp_path):
     from torchcor_studio.runtime import tcs_runtime, tcs_studio
 
@@ -609,7 +602,7 @@ def test_ep_runs_end_to_end_on_a_mesh_folder(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not HAS_TORCHCOR, reason="TorchCor is not installed")
+@pytest.mark.skipif(not HAS_TORCHCOR, reason=NO_TORCHCOR)
 def test_mechanics_beam_runs_end_to_end(tmp_path):
     params = mechanics.MechanicsParams()
     params.geometry.nx, params.geometry.ny, params.geometry.nz = 10, 1, 1

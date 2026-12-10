@@ -909,7 +909,7 @@ _IMPORTS = (
     "import time",
     "import numpy as np",
     "import pandas as pd",
-    "from torchcor.circulation import CircAdapt, CircAdaptParameters",
+    "from torchcor.hemodynamics import CircAdapt, CircAdaptParameters",
     "from torchcor.electromechanics.coupling import ActiveStressCoupling, ActiveTensionDriver, "
     "HeldStretch",
     "from torchcor.electromechanics.heart import CavityMechanics, CoupledCavityPressures, "

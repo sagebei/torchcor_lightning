@@ -303,9 +303,10 @@ def test_probe_python_reports_failures(local):
 class RecordingMachine(LocalMachine):
     """Records commands instead of running them."""
 
-    def __init__(self, *, git: bool = True, torch: bool = True, venv_ok: bool = True) -> None:
+    def __init__(self, *, git: bool = True, torch: bool = True, venv_ok: bool = True,
+                 pip_says: str = "Successfully installed numpy-2.1.0 torchcor-2.0.0") -> None:
         super().__init__(MachineProfile(name="rec", kind=MachineKind.SSH, host="h"))
-        self.git, self.torch, self.venv_ok = git, torch, venv_ok
+        self.git, self.torch, self.venv_ok, self.pip_says = git, torch, venv_ok, pip_says
         self.streams: list[tuple[list[str], dict | None]] = []
         self.runs: list[list[str]] = []
 
@@ -331,7 +332,7 @@ class RecordingMachine(LocalMachine):
 
     def stream(self, argv, on_line, stop, *, env=None):
         self.streams.append((list(argv), env))
-        on_line("Successfully installed things")
+        on_line(self.pip_says)
         return 0
 
 
@@ -357,6 +358,45 @@ def test_install_without_git_uses_the_github_archive_and_torch_first():
     assert [a[-1] for a, _ in machine.streams] == [
         "torch", "torchcor @ https://github.com/sagebei/torchcor/archive/v2.zip"]
     assert any("git is not installed" in ln for ln in lines)
+
+
+def test_install_reinstalls_torchcor_alone_when_pip_kept_the_same_version():
+    # pip compares only version numbers: new commits under 2.0.0.dev0 would never arrive
+    kept = "Requirement already satisfied: torchcor @ git+https://github.com/sagebei/torchcor.git in /env/lib"
+    requirement = "torchcor @ git+https://github.com/sagebei/torchcor.git"
+    machine = RecordingMachine(pip_says=kept)
+    lines: list[str] = []
+    assert environment.install_torchcor(machine, "/env/bin/python", requirement, lines.append,
+                                        threading.Event()) == 0
+    assert [argv for argv, _ in machine.streams] == [
+        ["/env/bin/python", "-m", "pip", "install", "--upgrade", requirement],
+        ["/env/bin/python", "-m", "pip", "install", "--upgrade", "--force-reinstall", "--no-deps", requirement]]
+    assert any("version number is unchanged" in ln for ln in lines)
+    # the source archive (no git on the machine) is refreshed the same way
+    archive = RecordingMachine(git=False, pip_says=kept)
+    environment.install_torchcor(archive, "/env/bin/python", requirement, lines.append, threading.Event())
+    assert archive.streams[-1][0][-3:] == ["--force-reinstall", "--no-deps",
+                                           "torchcor @ https://github.com/sagebei/torchcor/archive/HEAD.zip"]
+
+
+@pytest.mark.parametrize("requirement", ["torchcor", "/home/u/torchcor", "torchcor @ file:///home/u/torchcor"])
+def test_pypi_and_local_installs_are_not_reinstalled(requirement):
+    # PyPI upgrades by version, and pip reinstalls a local folder every time by itself
+    machine = RecordingMachine(pip_says="Requirement already satisfied: torchcor")
+    environment.install_torchcor(machine, "/env/bin/python", requirement, lambda _: None, threading.Event())
+    assert len(machine.streams) == 1
+
+
+def test_a_failed_or_stopped_install_is_not_retried():
+    class Failing(RecordingMachine):
+        def stream(self, argv, on_line, stop, *, env=None):
+            self.streams.append((list(argv), env))
+            return -1
+
+    machine = Failing()
+    assert environment.install_torchcor(machine, "/env/bin/python", "torchcor @ git+https://github.com/o/r.git",
+                                        lambda _: None, threading.Event()) == -1
+    assert len(machine.streams) == 1
 
 
 def test_archive_requirement():
@@ -427,8 +467,8 @@ def test_ranking_puts_what_can_run_on_a_gpu_first():
     bare = _cand("bare")
     cpu_torch = _cand("cpu", torch="2.5.1")
     cuda_torch = _cand("tc", torch="2.7.1", cuda="12.8")  # one install away from GPU runs
-    cpu_ready = _cand("cpu-ready", torch="2.5.1", torchcor="1.9.0")
-    gpu_ready = _cand("gpu-ready", torch="2.7.1", cuda="12.8", torchcor="1.9.0")
+    cpu_ready = _cand("cpu-ready", torch="2.5.1", torchcor="2.0.0")
+    gpu_ready = _cand("gpu-ready", torch="2.7.1", cuda="12.8", torchcor="2.0.0")
     ranked = environment.rank_pythons([system, bare, cpu_torch, cuda_torch, cpu_ready, gpu_ready])
     assert [c.env_name for c in ranked] == ["gpu-ready", "cpu-ready", "tc", "cpu", "bare", "system"]
     assert [c.readiness for c in ranked] == [0, 1, 2, 3, 4, 5]
@@ -443,7 +483,8 @@ def test_a_torchcor_older_than_the_scripts_need_is_not_ready():
 
     old = _cand("venv", torch="2.7.1", cuda="12.6", torchcor="0.1.6")  # lacks torchcor.electrophysiology
     assert not old.ready and old.readiness == 2 and "TorchCor 0.1.6 (too old)" in old.summary
-    assert torchcor_supported("1.9.0") and torchcor_supported("2.0") and torchcor_supported("unknown")
+    assert torchcor_supported("2.0.0.dev0") and torchcor_supported("2.1") and torchcor_supported("unknown")
+    assert not torchcor_supported("1.9.0")  # imports torchcor.circulation, now torchcor.hemodynamics
     assert not torchcor_supported("1.0.6") and not torchcor_supported(None)
     env = EnvironmentReport(python="/p", python_version="3.11.10", torch_version="2.7.1", torchcor_version="0.1.6")
     assert not env.ready and env.torchcor_outdated
@@ -469,7 +510,7 @@ def test_better_python_is_suggested_only_when_it_is_better(monkeypatch):
     assert environment.better_python(None, same) is None
     # a ready CPU environment on a machine without NVIDIA GPUs is as good as it gets
     mac = EnvironmentReport(python="/v/bin/python", python_version="3.12.4", torch_version="2.5.1",
-                            torchcor_version="1.9.0")
+                            torchcor_version="2.0.0")
     monkeypatch.setattr(environment, "find_pythons", lambda machine: pytest.fail("no scan needed"))
     assert environment.better_python(None, mac) is None
 

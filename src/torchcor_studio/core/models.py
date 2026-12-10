@@ -98,7 +98,7 @@ class FileEntry:
 #: TorchCor's ``requires-python``.
 MIN_PYTHON = (3, 10)
 #: The TorchCor API the generated scripts are written for (and were validated with).
-MIN_TORCHCOR = (1, 9)
+MIN_TORCHCOR = (2, 0)
 
 
 def version_tuple(version: str) -> tuple[int, ...]:

@@ -114,6 +114,12 @@ logs and a compact visualisation bundle.
   PyTorch without TorchCor, and so on. A TorchCor older than `models.MIN_TORCHCOR` counts as
   missing. `Machine.detect_python` takes the best one unless the profile pins one, and
   `better_python` drives the Environment card's "better match" hint.
+* **Installing TorchCor** (`environment.install_torchcor`) — `pip install --upgrade` of the
+  Settings source into the machine's chosen Python. pip keeps an installed package whose
+  version equals the one at a URL, so new commits under an unchanged version (GitHub's
+  `2.0.0.dev0`) would never arrive: when pip's "Successfully installed" line does not name
+  TorchCor, TorchCor alone is reinstalled (`--force-reinstall --no-deps`). PyPI upgrades by
+  version and local folders are always reinstalled, so neither needs the second step.
 
 ## Adding a simulation kind
 

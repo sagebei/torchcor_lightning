@@ -89,6 +89,10 @@ PIP_ENV = {
 
 _GITHUB_GIT = re.compile(
     r"^(?P<name>[\w.-]+)\s*@\s*git\+https://github\.com/(?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?(?:@(?P<ref>[^#\s]+))?$")
+#: ``name @ <url>`` fetched over the network (pip reinstalls a local path every time anyway).
+_REMOTE_URL = re.compile(r"^[\w.-]+\s*@\s*(?!file:)\S+$")
+#: pip's closing line names every package it installed as ``name-version``.
+_INSTALLED_TORCHCOR = re.compile(r"^Successfully installed\b.*\btorchcor-\d")
 
 
 #: Virtual-environment folder names that say nothing about the project they belong to.
@@ -155,7 +159,7 @@ class PythonCandidate:
 
     @property
     def summary(self) -> str:
-        """``"Python 3.11.9 · PyTorch 2.5.1 (CUDA 12.4) · TorchCor 1.9.0"``."""
+        """``"Python 3.11.9 · PyTorch 2.5.1 (CUDA 12.4) · TorchCor 2.0.0"``."""
         bits = [f"Python {self.version}" if self.version else "Python"]
         if self.has_torch:
             bits.append(f"PyTorch {self.torch_version}" + (f" (CUDA {self.cuda})" if self.cuda else " (CPU)"))
@@ -339,6 +343,11 @@ def install_torchcor(
     ``with_torch``, PyTorch is installed first when the interpreter lacks it. A GitHub
     ``git+https`` requirement falls back to the source archive when ``git`` is missing.
     Returns ``-1`` if ``stop`` was set.
+
+    pip keeps an installed package whose version equals the one at a URL, so commits
+    pushed under an unchanged version (``2.0.0.dev0``) would never arrive. When pip
+    leaves TorchCor alone, TorchCor by itself is reinstalled (``--force-reinstall
+    --no-deps``), without touching PyTorch or the other dependencies.
     """
     if archive_requirement(requirement) is not None:
         try:
@@ -352,7 +361,19 @@ def install_torchcor(
         code = _pip(machine, python, ["torch"], on_line, stop)
         if code != 0:
             return code
-    return _pip(machine, python, [requirement], on_line, stop)
+    installed = False
+
+    def watch(line: str) -> None:
+        nonlocal installed
+        installed = installed or bool(_INSTALLED_TORCHCOR.match(line.strip()))
+        on_line(line)
+
+    code = _pip(machine, python, [requirement], watch, stop)
+    if code != 0 or installed or not _REMOTE_URL.match(requirement.strip()):
+        return code
+    on_line("TorchCor's version number is unchanged, so pip kept the installed copy. "
+            "Reinstalling TorchCor alone to get the latest code.")
+    return _pip(machine, python, ["--force-reinstall", "--no-deps", requirement], on_line, stop)
 
 
 def _pip(machine: Machine, python: str, packages: list[str], on_line: Callable[[str], None],

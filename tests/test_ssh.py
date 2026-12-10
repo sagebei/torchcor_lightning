@@ -144,13 +144,13 @@ def _fake_python(path: Path, version: str, torch: str | None = None, cuda: str |
 def test_scan_finds_every_kind_of_environment_and_ranks_them(tmp_path):
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     _fake_python(bin_dir / "python3", "3.8.10")  # the system Python on PATH: too old, no torch
-    _fake_python(home / "miniconda3/envs/cpu/bin/python", "3.11.6", torch="2.5.1", torchcor="1.9.0")
+    _fake_python(home / "miniconda3/envs/cpu/bin/python", "3.11.6", torch="2.5.1", torchcor="2.0.0")
     custom = home / "Libraries/miniconda3/envs/tc"  # only conda's own list knows this one
     _fake_python(custom / "bin/python", "3.11.6", torch="2.7.1+cu128", cuda="12.8")
     (home / ".conda").mkdir()
     (home / ".conda/environments.txt").write_text(f"{custom}\n")
     _fake_python(home / "project/.venv/bin/python", "3.12.4", torch="2.7.1+cu128", cuda="12.8",
-                 torchcor="1.9.0")
+                 torchcor="2.0.0")
     env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"}
     scanned = environment.rank_pythons(environment.parse_scan(_sh(environment._remote_scan_script(), env=env).stdout))
     found = [c for c in scanned if c.path.startswith(str(tmp_path))]  # /usr/bin may hold a real one too

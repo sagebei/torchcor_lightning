@@ -45,7 +45,7 @@ torchcor-lightning
 ```
 
 A machine that runs simulations needs Python 3.10 or newer with PyTorch for its GPUs; the
-app installs TorchCor (1.9 or newer) into that environment for you.
+app installs TorchCor (2.0 or newer) into that environment for you.
 
 ## Development
 

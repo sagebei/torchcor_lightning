@@ -48,7 +48,7 @@ def test_environment_card_explains_gpus_this_python_cannot_use(themed, qtbot) ->
                                  torchcor_version="0.1.6")
     card.show_state(MachineState.CONNECTED, "", outdated, None)
     assert "TorchCor 0.1.6 too old" in _badges(card) and card.install_btn.text() == "Update TorchCor"
-    assert card.message.text().startswith("TorchCor 0.1.6 is older than this app supports (1.9 or newer)")
+    assert card.message.text().startswith("TorchCor 0.1.6 is older than this app supports (2.0 or newer)")
 
 
 @pytest.mark.parametrize("kind", ["sticky", pytest.param("grid", marks=offscreen_windows_text)])

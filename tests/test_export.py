@@ -7,7 +7,6 @@ exercised on a small synthetic heart-torso model, never by downloading the real 
 
 from __future__ import annotations
 
-import importlib.metadata
 import io
 import json
 import shutil
@@ -20,22 +19,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from tests.fixtures.host import HAS_TORCHCOR, NO_TORCHCOR
 
 from torchcor_studio.runtime import runtime_path
 
 sys.path.insert(0, str(runtime_path("tcs_studio.py").parent))
 import tcs_studio as studio  # noqa: E402 - the runtime file, imported as run.py does
-
-
-def _installed(name: str) -> bool:
-    try:
-        importlib.metadata.distribution(name)
-    except importlib.metadata.PackageNotFoundError:
-        return False
-    return True
-
-
-HAS_TORCHCOR = _installed("torchcor")
 
 
 def _load(path: Path) -> dict:
@@ -509,7 +498,7 @@ def test_export_em_follows_the_bundle_spec(tmp_path):
 
 # =============================================================================== ECG run
 @pytest.mark.slow
-@pytest.mark.skipif(not HAS_TORCHCOR, reason="TorchCor is not installed")
+@pytest.mark.skipif(not HAS_TORCHCOR, reason=NO_TORCHCOR)
 @pytest.mark.parametrize("solver", ["monodomain", "eikonal", "re_plus"])
 def test_ecg_runs_end_to_end_on_a_synthetic_torso(tmp_path, prepared_torso, solver):
     """The whole ECG pipeline (EP, lead fields, 12 leads, bundle) on the synthetic torso,

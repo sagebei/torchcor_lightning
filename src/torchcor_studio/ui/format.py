@@ -98,7 +98,7 @@ def torch_summary(env) -> str:  # noqa: ANN001 - EnvironmentReport
 
 
 def torchcor_summary(env) -> str:  # noqa: ANN001 - EnvironmentReport
-    """``"1.9.0"``, ``"0.1.6 — too old (needs 1.9 or newer)"`` or ``"Not installed"``."""
+    """``"2.0.0"``, ``"1.9.0 — too old (needs 2.0 or newer)"`` or ``"Not installed"``."""
     if env.torchcor_version is None:
         return "Not installed"
     if env.torchcor_outdated:
